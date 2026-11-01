@@ -1,0 +1,53 @@
+*
+{
+    padding-left: 6px;
+}
+
+body
+{
+    font-family: Arial;
+}
+
+th, td, aside
+{
+    border: 1px solid black;
+    padding: 5px;
+}
+
+a
+{
+    display: inline-block;
+    padding: 3px;
+    text-decoration: none;
+    color: black;
+    margin: 3px;
+}
+
+a:hover
+{
+    background-color: rgb(156, 156, 161);
+}
+
+div.form
+{
+    padding: 15px;
+    border: 1px solid black;
+}
+
+label
+{
+    display: inline-block;
+    width: 150px;
+}
+
+input, select
+{
+    padding: 5px;
+    margin: 5px;
+    border: 1px solid black;
+}
+
+a.button
+{
+    border: 1px solid black;
+}
