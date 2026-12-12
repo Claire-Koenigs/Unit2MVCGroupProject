@@ -65,7 +65,6 @@ function category_has_products($categoryid)
     $statement->closeCursor();
     return $count > 0;
 }
-
 function delete_category($categoryid)
 {
     global $db;

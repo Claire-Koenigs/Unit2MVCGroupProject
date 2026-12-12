@@ -2,8 +2,9 @@
 session_start();
 
 require('../model/database.php');
-require('../model/products_db.php');
+require('../model/product_db.php');
 require('../model/category_db.php');
+require('../model/user_db.php');
 
 $action = filter_input(INPUT_POST, 'action');
 if ($action == NULL)
@@ -11,122 +12,207 @@ if ($action == NULL)
     $action = filter_input(INPUT_GET, 'action');
     if ($action == NULL)
     {
-        $action = 'list_products';
+        $action = 'register_form';
     }
 }
-
-$_SESSION['page_visits'] = ($_SESSION['page_visits'] ?? 0) + 1;
-
-if ($action == 'list_products')
+$publicActions = [
+    'register_form',
+    'register',
+    'login_form',
+    'login',
+    'logout'
+];
+if (!in_array($action, $publicActions, true) && empty($_SESSION['user_id']))
 {
-    $_SESSION['last_section'] = 'Products';
-    setcookie('last_section', 'Products', time() + (30 * 24 * 60 * 60), '/InventoryProject/');
-}
-elseif ($action == 'list_categories')
-{
-    $_SESSION['last_section'] = 'Categories';
-    setcookie('last_section', 'Categories', time() + (30 * 24 * 60 * 60), '/InventoryProject/');
+    header('Location: actions.php?action=login_form');
+    exit;
 }
 
-if ($action == 'list_products')
+if ($action == 'register_form')
+{
+    include('../controller/user_controller/user_register.php');
+}
+else if ($action == 'login_form')
+{
+    include('../controller/user_controller/user_login.php');
+}
+else if ($action == 'register')
+{
+    $email = filter_input(INPUT_POST, 'email');
+    $password = filter_input(INPUT_POST, 'password');
+    $passwordPattern = '/\A(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d]).{8,}\z/';
+    if ($email == NULL || !filter_var($email, FILTER_VALIDATE_EMAIL) || !preg_match($passwordPattern, $password))
+    {
+        $error = "Enter a valid email. Passwords need at least 8 characters, including uppercase, lowercase, a number, and a symbol.";
+        include('../errors/error.php');
+    }
+    else
+    {
+        try
+        {
+            $userId = add_user($email, $password);
+            session_regenerate_id(true);
+            $_SESSION['user_id'] = (int)$userId;
+            $_SESSION['email'] = $email;
+            header("Location: actions.php?action=list_products");
+            exit;
+        }
+        catch (PDOException $exception)
+        {
+            $error = "That email may already be registered. Try another email.";
+            include('../errors/error.php');
+        }
+    }
+}
+else if ($action == 'login')
+{
+    $email = strtolower(trim($_POST['email'] ?? ''));
+    $password = $_POST['password'] ?? '';
+    $user = is_valid_user_login($email, $password);
+    if ($user)
+    {
+        session_regenerate_id(true);
+        $_SESSION['user_id'] = (int)$user['user_id'];
+        $_SESSION['email'] = $user['email'];
+        header('Location: actions.php?action=list_products');
+        exit;
+    }
+    $error = 'Invalid email or password.';
+    include('../errors/error.php');
+}
+else if ($action == 'logout')
+{
+    session_destroy();
+    header("Location: actions.php?action=login_form");
+    exit;
+}
+else if ($action == 'profile')
+{
+    $user = get_user($_SESSION['user_id']);
+    if (!$user)
+    {
+        session_destroy();
+        header("Location: actions.php?action=login_form");
+        exit;
+    }
+    include('../controller/user_controller/profile.php');
+}
+else if ($action == 'update_profile')
+{
+    $email = filter_input(INPUT_POST, 'email', FILTER_VALIDATE_EMAIL);
+    if ($email == NULL)
+    {
+        $error = "Enter a valid email address.";
+        include('../errors/error.php');
+    }
+    else
+    {
+        if (update_user_profile($_SESSION['user_id'], $email))
+        {
+            $_SESSION['email'] = $email;
+            header("Location: actions.php?action=profile");
+            exit;
+        }
+        else
+        {
+            $error = "Could not update your email. Try again.";
+            include('../errors/error.php');
+        }
+    }
+}
+else if ($action == 'list_products')
 {
     $products = get_products();
-    include('product_list.php');
+    include('../controller/product_controller/product_list.php');
 }
 else if ($action == 'add_product_form')
 {
     $categories = get_categories();
-    include('product_add.php');    
+    include('../controller/product_controller/product_add.php');
 }
 else if ($action == 'add_product')
 {
-    $name = filter_input(INPUT_POST, 'name');
-    $price = filter_input(INPUT_POST, 'price');
-    $quantity = filter_input(INPUT_POST, 'quantity');
-    $description = filter_input(INPUT_POST, 'description');
-    $categoryid = filter_input(INPUT_POST, 'categoryid', FILTER_VALIDATE_INT);
-    if ($name == NULL || $price == NULL || $price == FALSE || $quantity == NULL || $quantity == FALSE ||
-        $description == NULL || $categoryid == NULL || $categoryid == FALSE)
+    $name = trim($_POST['name'] ?? '');
+    $price = filter_input(INPUT_POST, 'price', FILTER_VALIDATE_FLOAT);
+    $quantity = filter_input(INPUT_POST, 'quantity', FILTER_VALIDATE_INT);
+    $description = trim($_POST['description'] ?? '');
+    $categoryId = filter_input(INPUT_POST, 'categoryid', FILTER_VALIDATE_INT);
+    if ($name === '' || $price === false || $price === null ||
+        $quantity === false || $quantity === null ||
+        $description === '' || $categoryId === false || $categoryId === null)
     {
-        $error = "Invalid product data. Check all fields and try again.";
+        $error = 'Invalid product data. Check all fields and try again.';
         include('../errors/error.php');
     }
     else
-    { 
-        add_product($name, $price, $quantity, $description, $categoryid);
-        header("Location: actions.php?action=list_products");
+    {
+        add_product($name, $price, $quantity, $description, $categoryId);
+        header('Location: actions.php?action=list_products');
         exit;
     }
 }
 else if ($action == 'edit_product_form')
 {
-    $product_id = filter_input(INPUT_GET, 'product_id', FILTER_VALIDATE_INT);
-    $product = get_product($product_id);
-    $categories = get_categories();
-    include('product_edit.php');
-}
-else if ($action == 'update_product')
-{
-    $product_id = filter_input(INPUT_POST, 'product_id', FILTER_VALIDATE_INT);
-    $name = trim(filter_input(INPUT_POST, 'name') ?? '');
-    $price = filter_input(INPUT_POST, 'price', FILTER_VALIDATE_FLOAT);
-    $quantity = filter_input(INPUT_POST, 'quantity', FILTER_VALIDATE_INT);
-    $description = trim(filter_input(INPUT_POST, 'description') ?? '');
-    $category_id = filter_input(INPUT_POST, 'category_id', FILTER_VALIDATE_INT);
-    if ($product_id === false || $product_id === null || $product_id <= 0 || $name === '' ||
-        $price === false || $price === null || $price < 0 || $quantity === false || $quantity === null || $quantity < 0 ||
-        $description === '' || $category_id === false || $category_id === null || $category_id <= 0)
+    $productId = filter_input(INPUT_GET, 'product_id', FILTER_VALIDATE_INT);
+    $product = $productId ? get_product($productId) : false;
+    if (!$product)
     {
-        $error = "Please enter a valid name, price, quantity, description, and category.";
+        $error = 'Product not found.';
         include('../errors/error.php');
     }
     else
     {
         $categories = get_categories();
-        $categoryExists = false;
-        foreach ($categories as $category)
-        {
-            if ($category['category_id'] == $category_id)
-            {
-                $categoryExists = true;
-                break;
-            }
-        }
-        if (!$categoryExists)
-        {
-            $error = "Please select a valid category.";
-            include('../errors/error.php');
-        }
-        else
-        {
-            $product = get_product($product_id);
-            if (!$product)
-            {
-                $error = "Product not found.";
-                include('../errors/error.php');
-            }
-            else
-            {
-                update_product($product_id, $name, $price, $quantity, $description, $category_id);
-                header("Location: actions.php?action=list_products");
-                exit;
-            }
-        }
+        include('../controller/product_controller/product_edit.php');
+    }
+}
+else if ($action == 'update_product')
+{
+    $productId = filter_input(INPUT_POST, 'product_id', FILTER_VALIDATE_INT);
+    $name = trim($_POST['name'] ?? '');
+    $price = filter_input(INPUT_POST, 'price', FILTER_VALIDATE_FLOAT);
+    $quantity = filter_input(INPUT_POST, 'quantity', FILTER_VALIDATE_INT);
+    $description = trim($_POST['description'] ?? '');
+    $categoryId = filter_input(INPUT_POST, 'category_id', FILTER_VALIDATE_INT);
+
+    if (!$productId || $name === '' || $price === false || $price === null ||
+        $price < 0 || $quantity === false || $quantity === null ||
+        $quantity < 0 || $description === '' || !$categoryId)
+    {
+        $error = 'Please enter valid product information.';
+        include('../errors/error.php');
+    }
+    else if (!get_product($productId))
+    {
+        $error = 'Product not found.';
+        include('../errors/error.php');
+    }
+    else
+    {
+        update_product(
+            $productId,
+            $name,
+            $price,
+            $quantity,
+            $description,
+            $categoryId
+        );
+        header('Location: actions.php?action=list_products');
+        exit;
     }
 }
 else if ($action == 'delete_product')
 {
-    $productid = filter_input(INPUT_POST, 'productid', FILTER_VALIDATE_INT);
-    $categoryid = filter_input(INPUT_POST, 'categoryid', FILTER_VALIDATE_INT);
-    if ($categoryid == NULL || $categoryid == FALSE || $productid == NULL || $productid == FALSE)
+    $productId = filter_input(INPUT_POST, 'productid', FILTER_VALIDATE_INT);
+    if (!$productId || !get_product($productId))
     {
-        $error = "Missing or incorrect product id or category id.";
+        $error = 'Product not found.';
         include('../errors/error.php');
     }
     else
-    { 
-        delete_product($productid);
-        header("Location: actions.php?action=list_products");
+    {
+        delete_product($productId);
+        header('Location: actions.php?action=list_products');
         exit;
     }
 }
@@ -140,11 +226,11 @@ else if ($action == 'list_categories')
     $categoryName = get_category_name($categoryid);
     $categoryDescription = get_category_description($categoryid);
     $categories = get_categories();
-    include('category_list.php');
+    include('../controller/category_controller/category_list.php');
 }
 else if ($action == 'add_category_form')
 {
-    include('category_add.php');
+    include('../controller/category_controller/category_add.php');
 }
 else if ($action == 'add_category')
 {
@@ -162,7 +248,6 @@ else if ($action == 'add_category')
         exit;
     }
 }
-
 else if ($action == 'delete_category')
 {
     $categoryid = filter_input(INPUT_POST, 'categoryid', FILTER_VALIDATE_INT);
@@ -171,13 +256,13 @@ else if ($action == 'delete_category')
     {
         $error = "Invalid category ID.";
         $categories = get_categories();
-        include('category_list.php');
+        include('../controller/category_controller/category_list.php');
     }
     else if (category_has_products($categoryid))
     {
         $error = "This cateogry can't be deleted because products are assigned to it. Reassign or delete those products first.";
         $categories = get_categories();
-        include('category_list.php');
+        include('../controller/category_controller/category_list.php');
     }
     else
     {
